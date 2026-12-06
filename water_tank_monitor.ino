@@ -1,0 +1,172 @@
+
+#include "config.h"
+#include "sensor_aj_sr04m.h"
+#include "water_calculator.h"
+#include "wifi_manager.h"
+#include "mqtt_manager.h"
+#include "power_manager.h"
+
+// Publish Home Assistant discovery once per boot.
+// Mosquitto retains the discovery configurations.
+static bool discoveryPublished = false;
+
+// ==========================================
+// Perform one measurement cycle
+// ==========================================
+
+void runMeasurementCycle() {
+
+    Serial.println();
+    Serial.println("================================");
+    Serial.println("[SYSTEM] Starting measurement cycle");
+    Serial.println("================================");
+
+    // --------------------------------------
+    // 1. Read ultrasonic sensor
+    // --------------------------------------
+
+    float distanceCm = 0.0f;
+
+    if (!readDistanceCm(distanceCm)) {
+        Serial.println("[SYSTEM] Sensor measurement failed");
+        return;
+    }
+
+    // --------------------------------------
+    // 2. Calculate water level
+    // --------------------------------------
+
+    WaterLevel waterLevel = calculateWaterLevel(distanceCm);
+
+    if (!waterLevel.valid) {
+
+        Serial.println("[SYSTEM] Invalid water level");
+        Serial.println("[SYSTEM] Check tank calibration values");
+
+        return;
+    }
+
+    Serial.println("[SYSTEM] Water level calculated");
+
+    Serial.printf(
+        "[DATA] Distance: %.2f cm\n",
+        waterLevel.distanceCm
+    );
+
+    Serial.printf(
+        "[DATA] Level: %.2f %%\n",
+        waterLevel.levelPercent
+    );
+
+    Serial.printf(
+        "[DATA] Volume: %.2f litres\n",
+        waterLevel.volumeLitres
+    );
+
+    // --------------------------------------
+    // 3. Connect Wi-Fi
+    // --------------------------------------
+
+    if (!connectWiFi()) {
+
+        Serial.println("[SYSTEM] WiFi connection failed");
+
+        return;
+    }
+
+    // --------------------------------------
+    // 4. Connect MQTT
+    // --------------------------------------
+
+    if (!connectMQTT()) {
+
+        Serial.println("[SYSTEM] MQTT connection failed");
+
+        disconnectWiFi();
+
+        return;
+    }
+
+    // --------------------------------------
+    // 5. Publish Home Assistant discovery
+    // --------------------------------------
+
+    if (!discoveryPublished) {
+
+        if (publishHomeAssistantDiscovery()) {
+
+            discoveryPublished = true;
+
+            Serial.println("[SYSTEM] Discovery configured");
+
+        } else {
+
+            Serial.println("[SYSTEM] Discovery publishing failed");
+        }
+    }
+
+    // --------------------------------------
+    // 6. Publish water tank state
+    // --------------------------------------
+
+    if (publishWaterTankState(waterLevel)) {
+
+        Serial.println("[SYSTEM] Water data published");
+
+    } else {
+
+        Serial.println("[SYSTEM] Water data publishing failed");
+    }
+
+    // Allow network writes to complete before disconnecting.
+    // PubSubClient uses QoS 0 for publish().
+    delay(250);
+
+    // --------------------------------------
+    // 7. Disconnect MQTT and Wi-Fi
+    // --------------------------------------
+
+    disconnectMQTT();
+
+    disconnectWiFi();
+
+    Serial.println("[SYSTEM] Measurement cycle completed");
+}
+
+// ==========================================
+// Setup
+// ==========================================
+
+void setup() {
+
+    Serial.begin(115200);
+
+    delay(1000);
+
+    Serial.println();
+    Serial.println("[SYSTEM] Water Tank Monitor Starting");
+
+    // Initialize power manager
+    initializePowerManager();
+
+    // Initialize AJ-SR04M
+    initializeSensor();
+
+    // Initialize MQTT
+    initializeMQTT();
+
+    Serial.println("[SYSTEM] Initialization completed");
+}
+
+// ==========================================
+// Main loop
+// ==========================================
+
+void loop() {
+
+    runMeasurementCycle();
+
+    Serial.println("[SYSTEM] Waiting 60 seconds");
+
+    delay((uint32_t)(SLEEP_TIME_US / 1000ULL));
+}
