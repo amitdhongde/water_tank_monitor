@@ -2,12 +2,13 @@
 #include "power_manager.h"
 #include "config.h"
 
+// Shared implementation for ESP8266 and ESP32
 #if defined(ESP8266)
     #include <ESP8266WiFi.h>
     extern "C" {
         #include "user_interface.h"
     }
-#elif defined(ESP32)
+#elif defined(ARDUINO_ARCH_ESP32)
     #include <WiFi.h>
     #include "esp_sleep.h"
 #else

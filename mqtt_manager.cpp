@@ -8,7 +8,7 @@
 // Shared implementation for ESP8266 and ESP32
 #if defined(ESP8266)
     #include <ESP8266WiFi.h>
-#elif defined(ESP32)
+#elif defined(ARDUINO_ARCH_ESP32)
     #include <WiFi.h>
 #else
     #error "Unsupported board architecture"

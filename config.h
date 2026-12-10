@@ -7,9 +7,19 @@
 // ==========================================
 // ESP32-C6 GPIO configuration
 // ==========================================
+#if defined(ESP8266)
 
-constexpr uint8_t PIN_SENSOR_TRIG = 14;
-constexpr uint8_t PIN_SENSOR_ECHO = 12;
+    constexpr uint8_t PIN_SENSOR_TRIG = 14; // GPIO14 (D5)
+    constexpr uint8_t PIN_SENSOR_ECHO = 12; // GPIO12 (D6)
+
+#elif defined(ARDUINO_ARCH_ESP32)
+
+    constexpr uint8_t PIN_SENSOR_TRIG = 4;  // GPIO4
+    constexpr uint8_t PIN_SENSOR_ECHO = 5;  // GPIO5
+
+#else
+    #error "Unsupported board architecture"
+#endif
 
 // Keep disabled until the sensor power switch
 // (MOSFET/load switch) is physically installed.
