@@ -18,6 +18,13 @@ constexpr int8_t PIN_SENSOR_POWER = -1;
 constexpr uint8_t SENSOR_POWER_ON_LEVEL = HIGH;
 
 // ==========================================
+// RGB LED configuration
+// ==========================================
+constexpr uint8_t RGB_LED_PIN = 8;
+constexpr uint8_t RGB_LED_COUNT = 1;
+constexpr uint8_t RGB_LED_BRIGHTNESS = 10;
+
+// ==========================================
 // AJ-SR04M configuration
 // ==========================================
 

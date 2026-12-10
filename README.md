@@ -1,0 +1,433 @@
+# Water Tank Monitor
+
+An IoT-based water tank monitoring system built using ESP32, an ultrasonic distance sensor, MQTT, and Home Assistant.
+
+The project is designed with a modular architecture so that additional sensors, communication protocols, and external integrations can be added without tightly coupling the firmware components.
+
+## 1. Project Overview
+
+The Water Tank Monitor measures the water level in a cylindrical tank using an AJ-SR04M waterproof ultrasonic sensor.
+
+The measured distance is converted into:
+- Water level percentage.
+- Water volume in litres.
+- Sensor-to-water distance in centimetres.
+
+Measurements are published to an MQTT broker and consumed by Home Assistant for monitoring and visualization.
+
+### Key objectives
+
+- Accurate and reliable water-level measurement.
+- Modular and maintainable firmware.
+- MQTT-based communication.
+- Home Assistant integration.
+- Visual system status using an onboard RGB LED.
+- Low-power operation for future solar-powered deployment.
+- Extensible architecture for additional sensors and external integrations.
+
+## 2. Hardware
+
+### Current development hardware
+
+| Component | Description |
+|---|---|
+| Microcontroller | ESP32-C6-DevKitM-1-N4 |
+| Ultrasonic sensor | AJ-SR04M waterproof ultrasonic sensor |
+| Sensor operating voltage | 5V |
+| Sensor interface | Trigger/Echo, Mode 1 |
+| Communication | Wi-Fi |
+| Messaging protocol | MQTT |
+| Status indicator | Onboard addressable RGB LED |
+| Home automation | Home Assistant |
+| MQTT broker | Eclipse Mosquitto |
+
+The earlier ESP8266 prototype was used to validate the sensor, measurement calculations, MQTT communication, and Home Assistant integration.
+
+The ESP32-C6 is the current development platform.
+
+### Important electrical considerations
+
+- The AJ-SR04M operates at 5V.
+- The sensor ECHO output must be voltage-divided before connecting to an ESP32-C6 GPIO.
+- Never connect a 5V ECHO signal directly to an ESP32-C6 GPIO.
+- Verify GPIO assignments against the exact development board revision.
+
+## 3. Tank Configuration
+
+The current tank is cylindrical.
+
+| Parameter | Value |
+|---|---:|
+| Tank diameter | 100 cm |
+| Physical tank height | 70 cm |
+| Full-water distance | 25 cm |
+| Empty-water distance | 65 cm |
+| Usable water depth | 40 cm |
+| Usable water capacity | 314.16 litres |
+
+### Water level calculation
+
+The water level percentage is calculated as:
+
+`Level (%) = ((Empty Distance - Measured Distance) / Usable Depth) × 100`
+
+The result is constrained between 0% and 100%.
+
+### Water volume calculation
+
+`Volume (litres) = Tank Capacity × Level Percentage / 100`
+
+For the current configuration:
+
+`Tank Capacity = π × Radius² × Usable Depth / 1000`
+
+The usable capacity is approximately 314.16 litres.
+
+## 4. Software Architecture
+
+The firmware follows a modular design.
+
+Each module has a clearly defined responsibility and communicates through its public interfaces.
+
+### Project structure
+
+```text
+water_tank_monitor/
+│
+├── water_tank_monitor.ino
+│
+├── config.h
+├── arduino_secrets.h
+│
+├── rgb_status.h
+├── rgb_status.cpp
+│
+├── sensor_aj_sr04m.h
+├── sensor_aj_sr04m.cpp
+│
+├── water_calculator.h
+├── water_calculator.cpp
+│
+├── wifi_manager.h
+├── wifi_manager.cpp
+│
+├── mqtt_manager.h
+├── mqtt_manager.cpp
+│
+├── power_manager.h
+└── power_manager.cpp
+```
+
+### Module responsibilities
+
+| Module | Responsibility |
+|---|---|
+| `water_tank_monitor.ino` | Main application and measurement-cycle orchestration |
+| `config.h` | Hardware configuration, tank parameters, thresholds and system settings |
+| `arduino_secrets.h` | Wi-Fi and MQTT credentials |
+| `rgb_status` | RGB LED initialization and status indication |
+| `sensor_aj_sr04m` | Ultrasonic sensor readings and filtering |
+| `water_calculator` | Water level and volume calculations |
+| `wifi_manager` | Wi-Fi connection management |
+| `mqtt_manager` | MQTT communication and Home Assistant discovery |
+| `power_manager` | Sensor power management and deep sleep |
+
+### Architecture principle
+
+**The main application owns system status decisions.**
+
+Individual modules must not directly control the RGB LED.
+
+For example:
+- The Wi-Fi module handles Wi-Fi connectivity.
+- The MQTT module handles MQTT connectivity and publishing.
+- The sensor module handles sensor measurements.
+- The main application determines the current system status and updates the RGB LED accordingly.
+
+This keeps the modules independent and avoids tightly coupled application logic.
+
+## 5. RGB Status Indicator
+
+The onboard addressable RGB LED provides a visual indication of the system's operating condition.
+
+The LED is controlled through the Adafruit NeoPixel library.
+
+### Hardware configuration
+
+RGB configuration is centralized in `config.h`.
+
+```cpp
+// RGB LED configuration
+constexpr uint8_t RGB_LED_PIN = 8;
+constexpr uint8_t RGB_LED_COUNT = 1;
+constexpr uint8_t RGB_LED_BRIGHTNESS = 10;
+```
+
+The current LED configuration uses:
+- GPIO: 8
+- LED count: 1
+- Protocol: WS2812-compatible NeoPixel
+- Colour order: GRB
+- Brightness: 10
+
+Brightness is configurable centrally and should not be hardcoded inside the RGB implementation.
+
+### Status colour definitions
+
+| Status | Colour | Meaning |
+|---|---|---|
+| `HEALTHY` | Green | Measurement completed and MQTT data published successfully |
+| `WIFI_CONNECTING` | Blue | Connecting to Wi-Fi |
+| `MQTT_CONNECTING` | Purple | Connecting to MQTT |
+| `MEASURING` | Yellow | Sensor measurement in progress |
+| `ERROR` | Red | Critical sensor or communication failure |
+| `WATER_WARNING` | Orange | Water level below configured warning threshold |
+| `OFF` | LED off | Device sleeping or indicator inactive |
+
+### RGB module interface
+
+The public interface is defined in `rgb_status.h`.
+
+```cpp
+enum class SystemStatus {
+    OFF,
+    MEASURING,
+    WIFI_CONNECTING,
+    MQTT_CONNECTING,
+    HEALTHY,
+    WATER_WARNING,
+    ERROR
+};
+
+void initializeRGB();
+void setRGBStatus(SystemStatus status);
+void turnRGBOff();
+```
+
+### RGB design rules
+
+1. The RGB module is responsible only for displaying colours.
+2. The main application decides which status should be displayed.
+3. Status colours are mapped centrally in `rgb_status.cpp`.
+4. Brightness is controlled through `config.h`.
+5. Critical errors take priority over normal operating indications.
+6. The RGB LED should be switched off before entering deep sleep.
+
+### Water-level warning thresholds
+
+The initial proposed thresholds are:
+
+| Water level | Status |
+|---|---|
+| Above 40% | Normal |
+| 20% to 40% | Warning |
+| Below 20% | Critical water-level warning |
+
+These thresholds are application-level configuration and should eventually be centralized in `config.h`.
+
+The application should distinguish a water-level warning from a system failure, even though both may require attention.
+
+## 6. Measurement Cycle
+
+The intended measurement cycle is:
+
+```text
+        Wake / Start
+             |
+             v
+       Initialize RGB
+             |
+             v
+     Measure Water Level
+        (Yellow)
+             |
+             v
+     Calculate Water Level
+             |
+             v
+      Connect to Wi-Fi
+          (Blue)
+             |
+             v
+      Connect to MQTT
+         (Purple)
+             |
+             v
+      Publish Water Data
+             |
+             v
+       Publication OK?
+          /       \
+        Yes        No
+         |          |
+         v          v
+      Green        Red
+         |
+         v
+     Check Water Level
+         |
+         v
+   Apply Water Warning
+      if required
+         |
+         v
+    Disconnect Network
+         |
+         v
+      Wait / Sleep
+```
+
+The exact status transition sequence is controlled by the main application.
+
+A failed measurement or connection must not be reported as a successful measurement cycle.
+
+## 7. MQTT Integration
+
+The system communicates with the MQTT broker using the PubSubClient library.
+
+### Broker configuration
+
+The current development broker is hosted on the Raspberry Pi.
+
+| Parameter | Value |
+|---|---|
+| Broker | Raspberry Pi |
+| LAN address | 192.168.0.104 |
+| Port | 1883 |
+| Protocol | MQTT |
+| State topic | `home/water_tank/state` |
+
+Credentials are stored in `arduino_secrets.h` and must not be committed to a public repository.
+
+### State payload
+
+The current telemetry structure is:
+
+```json
+{
+  "distance_cm": 33.48,
+  "level_percent": 78.80,
+  "volume_litres": 247.55
+}
+```
+
+### Home Assistant integration
+
+MQTT Discovery is used to create Home Assistant entities automatically.
+
+The current entities are:
+
+- `sensor.parking_water_tank_distance`
+- `sensor.parking_water_tank_level`
+- `sensor.parking_water_tank_volume`
+
+Home Assistant provides the dashboard and historical visualization of the measurements.
+
+## 8. Main Application Responsibilities
+
+The main application coordinates the different modules.
+
+It is responsible for:
+
+- Initializing hardware modules.
+- Starting a measurement cycle.
+- Controlling RGB status transitions.
+- Reading sensor measurements.
+- Calculating water level and volume.
+- Connecting to Wi-Fi.
+- Connecting to MQTT.
+- Publishing telemetry.
+- Handling failures.
+- Determining water-level warnings.
+- Initiating power-management operations.
+
+The main application should not duplicate the implementation logic already owned by individual modules.
+
+## 9. Power Management
+
+The initial development configuration uses a 60-second measurement interval.
+
+Deep sleep is part of the planned solar-powered implementation.
+
+The intended low-power sequence is:
+
+1. Wake the ESP32-C6.
+2. Perform sensor measurement.
+3. Calculate water level.
+4. Connect to Wi-Fi and MQTT.
+5. Publish telemetry.
+6. Disconnect communication interfaces.
+7. Turn off sensor power.
+8. Turn off RGB LED.
+9. Enter deep sleep.
+
+The ESP32-C6 timer wake-up functionality will be used for periodic measurements.
+
+Actual battery sizing and solar-panel selection will be determined after measuring the current consumption of the final hardware.
+
+## 10. Development Status
+
+### Validated functionality
+
+- [x] ESP32-C6 board detected by Arduino IDE.
+- [x] Espressif ESP32 Arduino core 3.3.12 installed.
+- [x] USB Serial/JTAG communication working.
+- [x] Firmware upload successful.
+- [x] Serial Monitor working at 115200 baud.
+- [x] Basic LED blinking test successful.
+- [x] RGB LED colour control tested.
+- [x] Reduced RGB brightness tested successfully.
+- [x] Previous ESP8266 sensor and MQTT implementation validated.
+- [x] Home Assistant MQTT integration established.
+
+### Current development work
+
+- [x] Define RGB status architecture.
+- [x] Define status enumeration.
+- [x] Centralize RGB hardware settings in `config.h`.
+- [ ] Complete `rgb_status.h` and `rgb_status.cpp`.
+- [ ] Compile and test the standalone RGB module.
+- [ ] Integrate RGB status control into the main application.
+- [ ] Validate the ESP32-C6 AJ-SR04M sensor interface.
+- [ ] Validate ESP32-C6 Wi-Fi and MQTT operation.
+- [ ] Complete the integrated measurement cycle.
+
+### Future enhancements
+
+- [ ] Implement ESP32-C6 deep sleep.
+- [ ] Add sensor power switching.
+- [ ] Add battery-voltage monitoring.
+- [ ] Add solar charging and battery management.
+- [ ] Add MQTT availability and device-health reporting.
+- [ ] Improve failure recovery and retry handling.
+- [ ] Build a general-purpose IoT integration gateway.
+- [ ] Integrate additional sensors.
+
+## 11. Development Principles
+
+The following principles guide future development:
+
+1. **Modularity:** Each component should have a clearly defined responsibility.
+2. **Separation of concerns:** Business logic, hardware control and communication must remain independent.
+3. **Configuration-driven design:** Hardware settings, thresholds and operational parameters belong in `config.h`.
+4. **Security:** Credentials and secrets must remain outside source-controlled configuration.
+5. **Portability:** Where practical, shared modules should support ESP8266 and ESP32 architectures.
+6. **Reliability:** Validate sensor readings and communication results before reporting success.
+7. **Power efficiency:** Avoid unnecessary LED illumination, sensor operation and network activity.
+8. **Incremental development:** Test each module independently before integrating it into the main application.
+
+## 12. Libraries and Dependencies
+
+Current and intended dependencies:
+
+| Library | Purpose |
+|---|---|
+| Adafruit NeoPixel | RGB LED control |
+| PubSubClient | MQTT communication |
+| ESP32 Arduino Core | ESP32-C6 hardware and Wi-Fi support |
+
+Library versions should be recorded and validated as the project evolves.
+
+---
+
+**Project direction:** Build a reliable, modular, solar-ready IoT water-tank monitoring system, with Home Assistant as the local monitoring platform and MQTT as the communication backbone. The architecture should remain extensible enough to support additional sensors and external integration services without redesigning the firmware.
