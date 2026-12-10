@@ -5,6 +5,7 @@
 #include "wifi_manager.h"
 #include "mqtt_manager.h"
 #include "power_manager.h"
+#include "rgb_status.h"
 
 // Publish Home Assistant discovery once per boot.
 // Mosquitto retains the discovery configurations.
@@ -24,10 +25,11 @@ void runMeasurementCycle() {
     // --------------------------------------
     // 1. Read ultrasonic sensor
     // --------------------------------------
-
+    setRGBStatus(SystemStatus::MEASURING);
     float distanceCm = 0.0f;
 
     if (!readDistanceCm(distanceCm)) {
+        setRGBStatus(SystemStatus::ERROR);
         Serial.println("[SYSTEM] Sensor measurement failed");
         return;
     }
@@ -39,7 +41,7 @@ void runMeasurementCycle() {
     WaterLevel waterLevel = calculateWaterLevel(distanceCm);
 
     if (!waterLevel.valid) {
-
+        setRGBStatus(SystemStatus::ERROR);
         Serial.println("[SYSTEM] Invalid water level");
         Serial.println("[SYSTEM] Check tank calibration values");
 
@@ -66,24 +68,22 @@ void runMeasurementCycle() {
     // --------------------------------------
     // 3. Connect Wi-Fi
     // --------------------------------------
-
+    setRGBStatus(SystemStatus::WIFI_CONNECTING);
     if (!connectWiFi()) {
-
+        setRGBStatus(SystemStatus::ERROR);
         Serial.println("[SYSTEM] WiFi connection failed");
-
         return;
     }
 
     // --------------------------------------
     // 4. Connect MQTT
     // --------------------------------------
-
+    setRGBStatus(SystemStatus::MQTT_CONNECTING);
     if (!connectMQTT()) {
-
+        setRGBStatus(SystemStatus::ERROR);
         Serial.println("[SYSTEM] MQTT connection failed");
 
         disconnectWiFi();
-
         return;
     }
 
@@ -138,13 +138,14 @@ void runMeasurementCycle() {
 // ==========================================
 
 void setup() {
-
     Serial.begin(115200);
-
     delay(1000);
 
     Serial.println();
     Serial.println("[SYSTEM] Water Tank Monitor Starting");
+
+    // Initialize RGB Led Status
+    initializeRGB();    
 
     // Initialize power manager
     initializePowerManager();
