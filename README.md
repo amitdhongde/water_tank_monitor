@@ -22,7 +22,8 @@ Measurements are published to an MQTT broker and consumed by Home Assistant for 
 - MQTT-based communication.
 - Home Assistant integration.
 - Visual system status using an onboard RGB LED.
-- Low-power operation for future solar-powered deployment.
+- Reliable periodic monitoring using the current continuously powered USB installation.
+- Low-power operation remains a future option for a possible solar-powered deployment.
 - Extensible architecture for additional sensors and external integrations.
 
 ## 2. Hardware
@@ -345,25 +346,27 @@ The main application should not duplicate the implementation logic already owned
 
 ## 9. Power Management
 
-The initial development configuration uses a 60-second measurement interval.
+The current ESP32-C6 firmware uses a 60-second deep-sleep interval. The unit is currently intended to run from a continuous 5V USB power adapter.
 
-Deep sleep is part of the planned solar-powered implementation.
+Deep sleep is implemented and has been tested successfully. It is retained even though the current installation uses continuous USB power.
 
-The intended low-power sequence is:
+After the hardware is assembled and live testing is complete, the planned interval is five minutes (300 seconds). This interval change will be made after those tests rather than during the current development baseline.
+
+The current measurement and sleep sequence is:
 
 1. Wake the ESP32-C6.
 2. Perform sensor measurement.
 3. Calculate water level.
 4. Connect to Wi-Fi and MQTT.
 5. Publish telemetry.
-6. Disconnect communication interfaces.
-7. Turn off sensor power.
-8. Turn off RGB LED.
-9. Enter deep sleep.
+6. Disconnect MQTT and Wi-Fi.
+7. Turn off the RGB LED and sensor power.
+8. Enter ESP32-C6 timer-based deep sleep.
+9. Wake after the configured interval and restart the measurement cycle.
 
-The ESP32-C6 timer wake-up functionality will be used for periodic measurements.
+The current configured interval is 60 seconds. The planned post-assembly interval is 300 seconds (five minutes).
 
-Actual battery sizing and solar-panel selection will be determined after measuring the current consumption of the final hardware.
+Battery sizing and solar-panel selection are outside the scope of the current USB-powered installation and can be revisited if a solar-powered version is pursued.
 
 ## 10. Development Status
 
@@ -375,29 +378,24 @@ Actual battery sizing and solar-panel selection will be determined after measuri
 - [x] Firmware upload successful.
 - [x] Serial Monitor working at 115200 baud.
 - [x] Basic LED blinking test successful.
-- [x] RGB LED colour control tested.
-- [x] Reduced RGB brightness tested successfully.
-- [x] Previous ESP8266 sensor and MQTT implementation validated.
-- [x] Home Assistant MQTT integration established.
+- [x] RGB LED colour control and reduced brightness tested.
+- [x] RGB status indications integrated into the measurement cycle.
+- [x] ESP32-C6 AJ-SR04M sensor readings and water-level calculations tested.
+- [x] ESP32-C6 Wi-Fi and MQTT publishing working.
+- [x] Home Assistant MQTT discovery and sensor integration established.
+- [x] Integrated measurement, publishing, and status-indication cycle working.
+- [x] ESP32-C6 timer-based deep sleep implemented and tested with the current 60-second interval.
 
 ### Current development work
 
-- [x] Define RGB status architecture.
-- [x] Define status enumeration.
-- [x] Centralize RGB hardware settings in `config.h`.
-- [ ] Complete `rgb_status.h` and `rgb_status.cpp`.
-- [ ] Compile and test the standalone RGB module.
-- [ ] Integrate RGB status control into the main application.
-- [ ] Validate the ESP32-C6 AJ-SR04M sensor interface.
-- [ ] Validate ESP32-C6 Wi-Fi and MQTT operation.
-- [ ] Complete the integrated measurement cycle.
+- [ ] Assemble the hardware into its final installation.
+- [ ] Perform live tests after assembly, including sensor readings, MQTT updates, Wi-Fi reliability, and RGB status indications.
+- [ ] After live testing, change the deep-sleep interval from 60 seconds to five minutes.
 
 ### Future enhancements
 
-- [ ] Implement ESP32-C6 deep sleep.
-- [ ] Add sensor power switching.
-- [ ] Add battery-voltage monitoring.
-- [ ] Add solar charging and battery management.
+- [ ] Add battery-voltage monitoring if a battery-powered version is pursued.
+- [ ] Add solar charging and battery management if a solar-powered version is pursued.
 - [ ] Add MQTT availability and device-health reporting.
 - [ ] Improve failure recovery and retry handling.
 - [ ] Build a general-purpose IoT integration gateway.
@@ -430,4 +428,4 @@ Library versions should be recorded and validated as the project evolves.
 
 ---
 
-**Project direction:** Build a reliable, modular, solar-ready IoT water-tank monitoring system, with Home Assistant as the local monitoring platform and MQTT as the communication backbone. The architecture should remain extensible enough to support additional sensors and external integration services without redesigning the firmware.
+**Project direction:** Build a reliable, modular IoT water-tank monitoring system, currently powered by a continuous 5V USB adapter, with Home Assistant as the local monitoring platform and MQTT as the communication backbone. The architecture should remain extensible enough to support additional sensors and external integration services without redesigning the firmware. A solar-powered deployment may be considered separately in the future.
