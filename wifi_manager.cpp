@@ -52,7 +52,6 @@ bool connectWiFi() {
 void disconnectWiFi() {
 
     WiFi.disconnect(true);
-    WiFi.mode(WIFI_OFF);
 
     Serial.println("[WiFi] Disconnected");
 }
