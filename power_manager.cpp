@@ -90,7 +90,7 @@ void enterDeepSleep() {
     // ESP8266 requires GPIO16 (D0) connected to RST
     ESP.deepSleep(SLEEP_TIME_US, WAKE_RF_DEFAULT);
 
-#elif defined(ESP32)
+#elif defined(ARDUINO_ARCH_ESP32)
 
     esp_sleep_enable_timer_wakeup(SLEEP_TIME_US);
 

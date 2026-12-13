@@ -175,5 +175,6 @@ void loop() {
 
     Serial.println("[SYSTEM] Waiting 60 seconds");
 
-    delay((uint32_t)(SLEEP_TIME_US / 1000ULL));
+    // Enter deepsleep
+    enterDeepSleep();
 }
