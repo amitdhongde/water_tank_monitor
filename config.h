@@ -67,6 +67,9 @@ constexpr float TANK_CAPACITY_LITRES =
     (PI * TANK_RADIUS_CM * TANK_RADIUS_CM *
      USABLE_WATER_DEPTH_CM) / 1000.0f;
 
+// Tank threshold percent
+constexpr float WATER_WARNING_THRESHOLD_PERCENT = 40.0f;
+
 // ==========================================
 // Wi-Fi configuration
 // ==========================================

@@ -110,17 +110,21 @@ void runMeasurementCycle() {
     // --------------------------------------
 
     if (publishWaterTankState(waterLevel)) {
-
         Serial.println("[SYSTEM] Water data published");
 
+        if (waterLevel.levelPercent <= WATER_WARNING_THRESHOLD_PERCENT) {
+            setRGBStatus(SystemStatus::WATER_WARNING);
+        } else {
+            setRGBStatus(SystemStatus::HEALTHY);
+        }
     } else {
-
+        setRGBStatus(SystemStatus::ERROR);
         Serial.println("[SYSTEM] Water data publishing failed");
     }
 
     // Allow network writes to complete before disconnecting.
     // PubSubClient uses QoS 0 for publish().
-    delay(250);
+    delay(1500);
 
     // --------------------------------------
     // 7. Disconnect MQTT and Wi-Fi
@@ -164,8 +168,10 @@ void setup() {
 // ==========================================
 
 void loop() {
-
     runMeasurementCycle();
+
+    // Turn off RGB LED
+    turnRGBOff();
 
     Serial.println("[SYSTEM] Waiting 60 seconds");
 
