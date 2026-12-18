@@ -2,7 +2,7 @@
 #include "mqtt_manager.h"
 #include "config.h"
 #include "arduino_secrets.h"
-
+#include "device_identity.h"
 #include <PubSubClient.h>
 
 // Shared implementation for ESP8266 and ESP32
@@ -61,6 +61,81 @@ bool connectMQTT() {
     Serial.println("[MQTT] Connected!");
 
     return true;
+}
+
+// ------------------------------------------
+// Publish device registration announcement
+// ------------------------------------------
+
+bool publishDeviceRegistration() {
+
+    // Registration requires an active MQTT connection.
+    if (!mqttClient.connected()) {
+        Serial.println("[MQTT] Cannot register device: not connected");
+        return false;
+    }
+
+    // Make sure the hardware identity is available.
+    String uniqueId = getDeviceHardwareId();
+    String macAddress = getDeviceMacAddress();
+
+    if (uniqueId.length() == 0 || macAddress.length() == 0) {
+        Serial.println("[MQTT] Device identity is unavailable");
+        return false;
+    }
+
+    // Registration topic shared by all water tank monitors.
+    const char* registrationTopic = MQTT_REGISTRATION_TOPIC;
+
+    // Identify the hardware platform at compile time.
+#if defined(ESP8266)
+    const char* deviceModel = "ESP8266";
+#elif defined(ARDUINO_ARCH_ESP32)
+    const char* deviceModel = "ESP32-C6";
+#else
+    const char* deviceModel = "Unknown";
+#endif
+
+    // Firmware version for device identification.
+    // Update this value when releasing a new firmware version.
+    const char* firmwareVersion = "1.0.0";
+
+    // Build the registration payload.
+    char payload[300];
+
+    snprintf(
+        payload,
+        sizeof(payload),
+        "{"
+            "\"unique_id\":\"%s\","
+            "\"mac_address\":\"%s\","
+            "\"model\":\"%s\","
+            "\"firmware_version\":\"%s\","
+            "\"status\":\"registration_pending\""
+        "}",
+        uniqueId.c_str(),
+        macAddress.c_str(),
+        deviceModel,
+        firmwareVersion
+    );
+
+    // Publish the registration announcement.
+    // PubSubClient publishes at QoS 0.
+    // We will retry on a subsequent device wake-up if needed.
+    bool published = mqttClient.publish(
+        registrationTopic,
+        payload
+    );
+
+    if (published) {
+        Serial.println("[MQTT] Device registration announcement published");
+        Serial.print("[MQTT] Registration payload: ");
+        Serial.println(payload);
+    } else {
+        Serial.println("[MQTT] Device registration announcement failed");
+    }
+
+    return published;
 }
 
 // ------------------------------------------

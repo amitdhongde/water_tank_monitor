@@ -17,6 +17,9 @@ bool publishHomeAssistantDiscovery();
 // Publish water tank measurements
 bool publishWaterTankState(const WaterLevel &waterLevel);
 
+// Publish this device's registration announcement to Home Assistant.
+bool publishDeviceRegistration();
+
 // Disconnect MQTT
 void disconnectMQTT();
 

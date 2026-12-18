@@ -76,6 +76,13 @@ constexpr float WATER_WARNING_THRESHOLD_PERCENT = 40.0f;
 
 constexpr uint32_t WIFI_TIMEOUT_MS = 30000UL;
 
+// ------------------------------------------
+// MQTT Device Registration
+// ------------------------------------------
+
+constexpr char MQTT_REGISTRATION_TOPIC[] =
+    "water_tank/devices/register";
+
 // ==========================================
 // MQTT configuration
 // ==========================================

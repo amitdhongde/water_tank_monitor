@@ -1,5 +1,6 @@
 
 #include "config.h"
+#include "device_identity.h"
 #include "sensor_aj_sr04m.h"
 #include "water_calculator.h"
 #include "wifi_manager.h"
@@ -88,7 +89,18 @@ void runMeasurementCycle() {
     }
 
     // --------------------------------------
-    // 5. Publish Home Assistant discovery
+    // 5. Publish device registration
+    // --------------------------------------
+    // Announce this device to Home Assistant.
+    // This is published on every successful MQTT connection.
+    // Repeated announcements allow recovery if an earlier
+    // QoS 0 registration message was not received.
+    if (!publishDeviceRegistration()) {
+        Serial.println("[SYSTEM] Device registration announcement failed");
+    }
+
+    // --------------------------------------
+    // 6. Publish Home Assistant discovery
     // --------------------------------------
 
     if (!discoveryPublished) {
@@ -106,7 +118,7 @@ void runMeasurementCycle() {
     }
 
     // --------------------------------------
-    // 6. Publish water tank state
+    // 7. Publish water tank state
     // --------------------------------------
 
     if (publishWaterTankState(waterLevel)) {
@@ -127,7 +139,7 @@ void runMeasurementCycle() {
     delay(1500);
 
     // --------------------------------------
-    // 7. Disconnect MQTT and Wi-Fi
+    // 8. Disconnect MQTT and Wi-Fi
     // --------------------------------------
 
     disconnectMQTT();
@@ -149,7 +161,15 @@ void setup() {
     Serial.println("[SYSTEM] Water Tank Monitor Starting");
 
     // Initialize RGB Led Status
-    initializeRGB();    
+    initializeRGB();        
+
+    // Initialize device identity
+    if (!initializeDeviceIdentity()) {
+        setRGBStatus(SystemStatus::ERROR);
+        Serial.println("[SYSTEM] Device identity initialization failed");
+        delay(1500);
+        return;
+    }
 
     // Initialize power manager
     initializePowerManager();
