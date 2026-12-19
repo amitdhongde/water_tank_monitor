@@ -46,6 +46,7 @@ static void mqttMessageCallback(
     }
 
     if (doc["schema_version"] != 1 ||
+        !doc.containsKey("config_version") ||
         !doc.containsKey("tank_area_cm2") ||
         !doc.containsKey("full_distance_cm") ||
         !doc.containsKey("empty_distance_cm") ||
@@ -56,7 +57,16 @@ static void mqttMessageCallback(
         return;
     }
 
+    uint32_t incomingVersion =
+        doc["config_version"].as<uint32_t>();
+
+    if (incomingVersion == 0) {
+        Serial.println("[CONFIG] Invalid configuration version");
+        return;
+    }
+
     TankConfig newConfig;
+    newConfig.configVersion = incomingVersion;
 
     newConfig.tankAreaCm2 =
         doc["tank_area_cm2"].as<float>();
@@ -73,6 +83,29 @@ static void mqttMessageCallback(
     newConfig.measurementIntervalSeconds =
         doc["measurement_interval_seconds"].as<uint32_t>();
 
+    Serial.printf(
+        "[CONFIG] Stored version: %lu, Incoming version: %lu\n",
+        (unsigned long)activeTankConfig.configVersion,
+        (unsigned long)incomingVersion
+    );
+
+    // Check if the incoming configuration is newer than the active one.
+    if (activeConfigLoaded) {
+
+        if (incomingVersion == activeTankConfig.configVersion) {
+            Serial.println("[CONFIG] Configuration already up to date");
+            configMessageReceived = true;
+            return;
+        }
+
+        if (incomingVersion < activeTankConfig.configVersion) {
+            Serial.println("[CONFIG] Older configuration rejected");
+            configMessageReceived = true;
+            return;
+        }
+    }
+
+    // Save the new configuration to NVS.
     if (!saveTankConfig(newConfig)) {
         Serial.println("[CONFIG] Configuration rejected");
         return;
