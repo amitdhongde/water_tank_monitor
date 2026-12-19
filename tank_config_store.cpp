@@ -8,7 +8,6 @@ static const char* NVS_NAMESPACE = "tank_config";
 
 static bool isValidConfig(const TankConfig &config) {
     return
-        config.configVersion > 0 &&
         std::isfinite(config.tankAreaCm2) &&
         std::isfinite(config.fullDistanceCm) &&
         std::isfinite(config.emptyDistanceCm) &&
@@ -43,7 +42,7 @@ bool loadTankConfig(TankConfig &config) {
     }
     
     config.configVersion =
-        preferences.getUInt("version", 0);
+        preferences.getUInt("config_version", 0);
 
     config.tankAreaCm2 =
         preferences.getFloat("area", 0.0f);
@@ -91,7 +90,7 @@ bool saveTankConfig(const TankConfig &config) {
     bool success = true;
 
     success &= preferences.putUInt(
-        "version", config.configVersion) > 0;
+        "config_version", config.configVersion) > 0;
 
     success &= preferences.putFloat(
         "area", config.tankAreaCm2) > 0;
