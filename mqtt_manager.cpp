@@ -1,9 +1,12 @@
 
 #include "mqtt_manager.h"
 #include "config.h"
+#include "tank_config_store.h"
 #include "arduino_secrets.h"
 #include "device_identity.h"
 #include <PubSubClient.h>
+#include <ArduinoJson.h>
+#include <cmath>
 
 // Shared implementation for ESP8266 and ESP32
 #if defined(ESP8266)
@@ -17,6 +20,96 @@
 static WiFiClient wifiClient;
 static PubSubClient mqttClient(wifiClient);
 
+// Active configuration for this measurement cycle.
+static TankConfig activeTankConfig = getDefaultTankConfig();
+
+static bool activeConfigLoaded = false;
+static bool configMessageReceived = false;
+
+static void mqttMessageCallback(
+    char* topic,
+    byte* payload,
+    unsigned int length
+) {
+    Serial.print("[MQTT] Message received: ");
+    Serial.println(topic);
+
+    DynamicJsonDocument doc(512);
+
+    DeserializationError error =
+        deserializeJson(doc, payload, length);
+
+    if (error) {
+        Serial.print("[CONFIG] JSON parsing failed: ");
+        Serial.println(error.c_str());
+        return;
+    }
+
+    if (doc["schema_version"] != 1 ||
+        !doc.containsKey("tank_area_cm2") ||
+        !doc.containsKey("full_distance_cm") ||
+        !doc.containsKey("empty_distance_cm") ||
+        !doc.containsKey("warning_threshold_percent") ||
+        !doc.containsKey("measurement_interval_seconds")) {
+
+        Serial.println("[CONFIG] Invalid configuration payload");
+        return;
+    }
+
+    TankConfig newConfig;
+
+    newConfig.tankAreaCm2 =
+        doc["tank_area_cm2"].as<float>();
+
+    newConfig.fullDistanceCm =
+        doc["full_distance_cm"].as<float>();
+
+    newConfig.emptyDistanceCm =
+        doc["empty_distance_cm"].as<float>();
+
+    newConfig.warningThresholdPercent =
+        doc["warning_threshold_percent"].as<float>();
+
+    newConfig.measurementIntervalSeconds =
+        doc["measurement_interval_seconds"].as<uint32_t>();
+
+    if (!saveTankConfig(newConfig)) {
+        Serial.println("[CONFIG] Configuration rejected");
+        return;
+    }
+
+    activeTankConfig = newConfig;
+    activeConfigLoaded = true;
+    configMessageReceived = true;
+
+    Serial.println("[CONFIG] Configuration applied");
+
+    Serial.printf(
+        "[CONFIG] Area: %.2f cm2\n",
+        activeTankConfig.tankAreaCm2
+    );
+
+    Serial.printf(
+        "[CONFIG] Full distance: %.2f cm\n",
+        activeTankConfig.fullDistanceCm
+    );
+
+    Serial.printf(
+        "[CONFIG] Empty distance: %.2f cm\n",
+        activeTankConfig.emptyDistanceCm
+    );
+
+    Serial.printf(
+        "[CONFIG] Warning threshold: %.2f %%\n",
+        activeTankConfig.warningThresholdPercent
+    );
+
+    Serial.printf(
+        "[CONFIG] Measurement interval: %lu seconds\n",
+        (unsigned long)activeTankConfig.measurementIntervalSeconds
+    );
+}
+
 // ------------------------------------------
 // Initialize MQTT
 // ------------------------------------------
@@ -25,6 +118,7 @@ void initializeMQTT() {
 
     mqttClient.setServer(MQTT_BROKER, MQTT_PORT);
     mqttClient.setBufferSize(MQTT_BUFFER_SIZE);
+    mqttClient.setCallback(mqttMessageCallback);
 
     Serial.println("[MQTT] Initialized");
 }
@@ -59,6 +153,18 @@ bool connectMQTT() {
     }
 
     Serial.println("[MQTT] Connected!");
+
+    String configTopic =
+        "water_tank/devices/" +
+        getDeviceHardwareId() +
+        "/config";
+
+    if (mqttClient.subscribe(configTopic.c_str(), 0)) {
+        Serial.print("[MQTT] Subscribed to: ");
+        Serial.println(configTopic);
+    } else {
+        Serial.println("[MQTT] Configuration subscription failed");
+    }
 
     return true;
 }
@@ -317,4 +423,36 @@ void disconnectMQTT() {
 
 bool isMQTTConnected() {
     return mqttClient.connected();
+}
+
+void setActiveTankConfig(const TankConfig &config) {
+    activeTankConfig = config;
+    activeConfigLoaded = config.tankAreaCm2 > 0.0f;
+}
+
+const TankConfig& getActiveTankConfig() {
+    return activeTankConfig;
+}
+
+bool isTankConfigLoaded() {
+    return activeConfigLoaded;
+}
+
+bool processMQTTMessages(uint32_t timeoutMs) {
+    if (!mqttClient.connected()) {
+        return false;
+    }
+
+    configMessageReceived = false;
+
+    unsigned long startTime = millis();
+
+    while (!configMessageReceived &&
+           millis() - startTime < timeoutMs) {
+
+        mqttClient.loop();
+        delay(10);
+    }
+
+    return configMessageReceived;
 }

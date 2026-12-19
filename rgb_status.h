@@ -1,4 +1,3 @@
-
 #ifndef RGB_STATUS_H
 #define RGB_STATUS_H
 
