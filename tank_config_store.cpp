@@ -44,6 +44,16 @@ bool loadTankConfig(TankConfig &config) {
     config.configVersion =
         preferences.getUInt("config_version", 0);
 
+    // Load registration status from NVS.
+    String registrationStatus =
+        preferences.getString("reg_status", "pending");
+
+    strlcpy(
+        config.registrationStatus,
+        registrationStatus.c_str(),
+        sizeof(config.registrationStatus)
+    );
+
     config.tankAreaCm2 =
         preferences.getFloat("area", 0.0f);
 
@@ -58,6 +68,22 @@ bool loadTankConfig(TankConfig &config) {
 
     config.measurementIntervalSeconds =
         preferences.getUInt("interval", 60);
+
+    String storedTankId =
+        preferences.getString("tank_id", "");
+
+    String storedTankName =
+        preferences.getString("tank_name", "");
+
+    storedTankId.toCharArray(
+        config.tankId,
+        sizeof(config.tankId)
+    );
+
+    storedTankName.toCharArray(
+        config.tankName,
+        sizeof(config.tankName)
+    );
 
     preferences.end();
 
@@ -92,6 +118,9 @@ bool saveTankConfig(const TankConfig &config) {
     success &= preferences.putUInt(
         "config_version", config.configVersion) > 0;
 
+    success &= preferences.putString(
+        "reg_status", config.registrationStatus) > 0;
+
     success &= preferences.putFloat(
         "area", config.tankAreaCm2) > 0;
 
@@ -106,6 +135,12 @@ bool saveTankConfig(const TankConfig &config) {
 
     success &= preferences.putUInt(
         "interval", config.measurementIntervalSeconds) > 0;
+
+    success &= preferences.putString(
+        "tank_id", String(config.tankId)) > 0;
+
+    success &= preferences.putString(
+        "tank_name", String(config.tankName)) > 0;
 
     // Mark complete only after all values are saved.
     if (success) {

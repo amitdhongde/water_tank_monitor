@@ -6,8 +6,11 @@
 
 TankConfig getDefaultTankConfig() {
     return {
-        0,      // configVersion: not yet configured
-        0.0f,  // tankAreaCm2: supplied by Home Assistant
+        0,          // configVersion: not yet configured
+        "",         // tankId
+        "",         // tankName
+        "pending",  // registrationStatus
+        0.0f,       // tankAreaCm2: supplied by Home Assistant
         DISTANCE_FULL_CM,
         DISTANCE_EMPTY_CM,
         WATER_WARNING_THRESHOLD_PERCENT,

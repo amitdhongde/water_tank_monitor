@@ -7,6 +7,7 @@
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
 #include <cmath>
+#include <cstring>
 
 // Shared implementation for ESP8266 and ESP32
 #if defined(ESP8266)
@@ -25,6 +26,64 @@ static TankConfig activeTankConfig = getDefaultTankConfig();
 
 static bool activeConfigLoaded = false;
 static bool configMessageReceived = false;
+
+static String getDeviceStateTopic() {
+    return "water_tank/devices/" +
+           getDeviceHardwareId() +
+           "/state";
+}
+
+static String getDeviceMqttClientId() {
+    return "water_tank_monitor_" +
+           getDeviceHardwareId();
+}
+
+static bool publishConfigStatus(
+    uint32_t configVersion,
+    const char* status
+) {
+    if (!mqttClient.connected()) {
+        Serial.println("[CONFIG] Cannot publish status: MQTT disconnected");
+        return false;
+    }
+
+    char topic[128];
+    char payload[160];
+
+    snprintf(
+        topic,
+        sizeof(topic),
+        "water_tank/devices/%s/status",
+        getDeviceHardwareId().c_str()
+    );
+
+    snprintf(
+        payload,
+        sizeof(payload),
+        "{"
+            "\"config_version\":%lu,"
+            "\"config_status\":\"%s\","
+            "\"firmware_version\":\"1.0.0\""
+        "}",
+        (unsigned long)configVersion,
+        status
+    );
+
+    bool published = mqttClient.publish(
+        topic,
+        payload,
+        true
+    );
+
+    if (published) {
+        Serial.print("[CONFIG] Status published: ");
+        Serial.println(payload);
+    } else {
+        Serial.println("[CONFIG] Status publication failed");
+    }
+
+    return published;
+}
 
 static void mqttMessageCallback(
     char* topic,
@@ -68,6 +127,38 @@ static void mqttMessageCallback(
     TankConfig newConfig;
     newConfig.configVersion = incomingVersion;
 
+    const char* tankId = doc["tank_id"] | "";
+    const char* tankName = doc["tank_name"] | "";
+
+    if (strlen(tankId) == 0 ||
+        strlen(tankName) == 0 ||
+        strlen(tankId) >= sizeof(newConfig.tankId) ||
+        strlen(tankName) >= sizeof(newConfig.tankName)) {
+
+        Serial.println("[CONFIG] Invalid tank identity");
+        return;
+    }
+
+    strlcpy(newConfig.tankId, tankId, sizeof(newConfig.tankId));
+    strlcpy(newConfig.tankName, tankName, sizeof(newConfig.tankName));
+
+    const char* registrationStatus =
+        doc["registration_status"] | activeTankConfig.registrationStatus;
+
+    if (strcmp(registrationStatus, "pending") != 0 &&
+        strcmp(registrationStatus, "registered") != 0 &&
+        strcmp(registrationStatus, "disabled") != 0) {
+
+        Serial.println("[CONFIG] Invalid registration status");
+        return;
+    }
+
+    strlcpy(
+        newConfig.registrationStatus,
+        registrationStatus,
+        sizeof(newConfig.registrationStatus)
+    );
+
     newConfig.tankAreaCm2 =
         doc["tank_area_cm2"].as<float>();
 
@@ -94,6 +185,7 @@ static void mqttMessageCallback(
 
         if (incomingVersion == activeTankConfig.configVersion) {
             Serial.println("[CONFIG] Configuration already up to date");
+            publishConfigStatus(incomingVersion, "already_applied");
             configMessageReceived = true;
             return;
         }
@@ -116,6 +208,9 @@ static void mqttMessageCallback(
     configMessageReceived = true;
 
     Serial.println("[CONFIG] Configuration applied");
+
+    // Acknowledge only after successful NVS persistence.
+    publishConfigStatus(incomingVersion, "applied");
 
     Serial.printf(
         "[CONFIG] Area: %.2f cm2\n",
@@ -174,7 +269,7 @@ bool connectMQTT() {
     Serial.println("[MQTT] Connecting...");
 
     bool connected = mqttClient.connect(
-        MQTT_CLIENT_ID,
+        getDeviceMqttClientId().c_str(),
         SECRET_MQTT_USERNAME,
         SECRET_MQTT_PASSWORD
     );
@@ -250,12 +345,15 @@ bool publishDeviceRegistration() {
             "\"mac_address\":\"%s\","
             "\"model\":\"%s\","
             "\"firmware_version\":\"%s\","
-            "\"status\":\"registration_pending\""
+            "\"status\":\"%s\""
         "}",
         uniqueId.c_str(),
         macAddress.c_str(),
         deviceModel,
-        firmwareVersion
+        firmwareVersion,
+        strcmp(activeTankConfig.registrationStatus, "pending") == 0
+            ? "registration_pending"
+            : activeTankConfig.registrationStatus
     );
 
     // Publish the registration announcement.
@@ -287,29 +385,41 @@ bool publishHomeAssistantDiscovery() {
         return false;
     }
 
-    char deviceInfo[200];
+    String hardwareId = getDeviceHardwareId();
+    String tankName = String(activeTankConfig.tankName);
+
+    if (hardwareId.length() == 0 || tankName.length() == 0) {
+        Serial.println("[MQTT] Tank identity unavailable; discovery skipped");
+        return false;
+    }
+
+    String stateTopic = getDeviceStateTopic();
+
+    char deviceInfo[320];
 
     snprintf(
         deviceInfo,
         sizeof(deviceInfo),
         "\"device\":{"
             "\"identifiers\":[\"%s\"],"
-            "\"name\":\"Water Tank Monitor\","
+            "\"name\":\"%s\","
             "\"manufacturer\":\"DIY\","
-            "\"model\":\"ESP8266 / ESP32 AJ-SR04M\""
+            "\"model\":\"ESP32-C6 AJ-SR04M\""
         "}",
-        MQTT_DEVICE_ID
+        hardwareId.c_str(),
+        tankName.c_str()
     );
 
     char payload[700];
+    char discoveryTopic[160];
 
     // Water level discovery
     snprintf(
         payload,
         sizeof(payload),
         "{"
-            "\"name\":\"Water Tank Level\","
-            "\"unique_id\":\"water_tank_level\","
+            "\"name\":\"Water Level\","
+            "\"unique_id\":\"%s_level\","
             "\"state_topic\":\"%s\","
             "\"value_template\":\"{{ value_json.level_percent }}\","
             "\"unit_of_measurement\":\"%%\","
@@ -317,15 +427,19 @@ bool publishHomeAssistantDiscovery() {
             "\"icon\":\"mdi:water-percent\","
             "%s"
         "}",
-        MQTT_STATE_TOPIC,
+        hardwareId.c_str(),
+        stateTopic.c_str(),
         deviceInfo
     );
 
-    if (!mqttClient.publish(
-        "homeassistant/sensor/water_tank/level/config",
-        payload,
-        true
-    )) {
+    snprintf(
+        discoveryTopic,
+        sizeof(discoveryTopic),
+        "homeassistant/sensor/water_tank_%s/level/config",
+        hardwareId.c_str()
+    );
+
+    if (!mqttClient.publish(discoveryTopic, payload, true)) {
         Serial.println("[MQTT] Level discovery publish failed");
         return false;
     }
@@ -335,8 +449,8 @@ bool publishHomeAssistantDiscovery() {
         payload,
         sizeof(payload),
         "{"
-            "\"name\":\"Water Tank Volume\","
-            "\"unique_id\":\"water_tank_volume\","
+            "\"name\":\"Water Volume\","
+            "\"unique_id\":\"%s_volume\","
             "\"state_topic\":\"%s\","
             "\"value_template\":\"{{ value_json.volume_litres }}\","
             "\"unit_of_measurement\":\"L\","
@@ -344,15 +458,19 @@ bool publishHomeAssistantDiscovery() {
             "\"icon\":\"mdi:water\","
             "%s"
         "}",
-        MQTT_STATE_TOPIC,
+        hardwareId.c_str(),
+        stateTopic.c_str(),
         deviceInfo
     );
 
-    if (!mqttClient.publish(
-        "homeassistant/sensor/water_tank/volume/config",
-        payload,
-        true
-    )) {
+    snprintf(
+        discoveryTopic,
+        sizeof(discoveryTopic),
+        "homeassistant/sensor/water_tank_%s/volume/config",
+        hardwareId.c_str()
+    );
+
+    if (!mqttClient.publish(discoveryTopic, payload, true)) {
         Serial.println("[MQTT] Volume discovery publish failed");
         return false;
     }
@@ -362,8 +480,8 @@ bool publishHomeAssistantDiscovery() {
         payload,
         sizeof(payload),
         "{"
-            "\"name\":\"Water Tank Distance\","
-            "\"unique_id\":\"water_tank_distance\","
+            "\"name\":\"Water Distance\","
+            "\"unique_id\":\"%s_distance\","
             "\"state_topic\":\"%s\","
             "\"value_template\":\"{{ value_json.distance_cm }}\","
             "\"unit_of_measurement\":\"cm\","
@@ -372,20 +490,25 @@ bool publishHomeAssistantDiscovery() {
             "\"icon\":\"mdi:ruler\","
             "%s"
         "}",
-        MQTT_STATE_TOPIC,
+        hardwareId.c_str(),
+        stateTopic.c_str(),
         deviceInfo
     );
 
-    if (!mqttClient.publish(
-        "homeassistant/sensor/water_tank/distance/config",
-        payload,
-        true
-    )) {
+    snprintf(
+        discoveryTopic,
+        sizeof(discoveryTopic),
+        "homeassistant/sensor/water_tank_%s/distance/config",
+        hardwareId.c_str()
+    );
+
+    if (!mqttClient.publish(discoveryTopic, payload, true)) {
         Serial.println("[MQTT] Distance discovery publish failed");
         return false;
     }
 
-    Serial.println("[MQTT] Home Assistant discovery published");
+    Serial.print("[MQTT] Discovery published for: ");
+    Serial.println(tankName);
 
     return true;
 }
@@ -421,8 +544,12 @@ bool publishWaterTankState(const WaterLevel &waterLevel) {
         waterLevel.volumeLitres
     );
 
+    // Get the state topic for this device
+    String stateTopic = getDeviceStateTopic();
+
+    // Publish the water tank state to the MQTT broker
     bool published = mqttClient.publish(
-        MQTT_STATE_TOPIC,
+        stateTopic.c_str(),
         payload,
         true
     );

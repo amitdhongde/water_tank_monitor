@@ -4,8 +4,14 @@
 
 #include <Arduino.h>
 
+
 struct TankConfig {
     uint32_t configVersion;
+
+    char tankId[64];
+    char tankName[96];
+    char registrationStatus[16];
+
     float tankAreaCm2;
     float fullDistanceCm;
     float emptyDistanceCm;
