@@ -2,6 +2,10 @@
 #ifndef CONFIG_H
 #define CONFIG_H
 
+// Enable or disable the optional XKC-Y26S-V inlet supply sensor.
+// Set to 0 to compile without the XKC sensor.
+#define ENABLE_XKC_SENSOR 1
+
 #include <Arduino.h>
 
 // ==========================================
@@ -16,6 +20,7 @@
 
     constexpr uint8_t PIN_SENSOR_TRIG = 4;  // GPIO4
     constexpr uint8_t PIN_SENSOR_ECHO = 5;  // GPIO5
+    constexpr uint8_t PIN_SENSOR_XKC = 6;   // GPIO6 (XKC-Y26S-V sensor)
 
 #else
     #error "Unsupported board architecture"

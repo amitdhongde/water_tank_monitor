@@ -2,6 +2,7 @@
 #include "config.h"
 #include "device_identity.h"
 #include "sensor_aj_sr04m.h"
+#include "sensor_xkc_y26v.h"
 #include "water_calculator.h"
 #include "tank_config_store.h"
 #include "wifi_manager.h"
@@ -38,6 +39,24 @@ void runMeasurementCycle() {
     } else {
         Serial.println("[SYSTEM] No saved configuration available");
     }
+
+    // --------------------------------------
+    // Optional inlet water supply detection
+    // --------------------------------------
+
+    #if ENABLE_XKC_SENSOR && defined(ARDUINO_ARCH_ESP32)
+
+        // Read the XKC sensor independently of the
+        // ultrasonic tank-level measurement.
+        const bool waterSupplyAvailable =
+            readXKCSupplyAvailable();
+
+        Serial.printf(
+            "[SUPPLY] Inlet water supply: %s\n",
+            waterSupplyAvailable ? "Available" : "Unavailable"
+        );
+
+    #endif
 
     // --------------------------------------
     // 2. Connect Wi-Fi
@@ -205,6 +224,20 @@ void runMeasurementCycle() {
     }
 
     // --------------------------------------
+    // Publish optional inlet supply status
+    // --------------------------------------
+
+    #if ENABLE_XKC_SENSOR && defined(ARDUINO_ARCH_ESP32)
+
+        if (mqttReady) {
+            if (!publishWaterSupplyState(waterSupplyAvailable)) {
+                Serial.println("[SYSTEM] Water supply publishing failed");
+            }
+        }
+
+    #endif
+
+    // --------------------------------------
     // 11. Allow network writes to complete
     // --------------------------------------
 
@@ -248,6 +281,11 @@ void setup() {
 
     // Initialize AJ-SR04M
     initializeSensor();
+
+    // Initialize optional XKC-Y26S-V inlet supply sensor
+    #if ENABLE_XKC_SENSOR && defined(ARDUINO_ARCH_ESP32)
+        initializeXKCSensor();
+    #endif
 
     // Initialize MQTT
     initializeMQTT();

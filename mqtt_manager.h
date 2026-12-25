@@ -17,6 +17,16 @@ bool publishHomeAssistantDiscovery();
 // Publish water tank measurements
 bool publishWaterTankState(const WaterLevel &waterLevel);
 
+// Publish inlet water supply availability.
+// true  = Water detected.
+// false = Water not detected.
+//
+// Available only when the optional XKC sensor is enabled
+// on an ESP32 platform.
+#if ENABLE_XKC_SENSOR && defined(ARDUINO_ARCH_ESP32)
+bool publishWaterSupplyState(bool waterSupplyAvailable);
+#endif
+
 // Publish this device's registration announcement to Home Assistant.
 bool publishDeviceRegistration();
 

@@ -33,6 +33,19 @@ static String getDeviceStateTopic() {
            "/state";
 }
 
+// ------------------------------------------
+// Get inlet supply MQTT state topic
+// ------------------------------------------
+
+// Keep inlet supply state separate from tank measurements.
+// This allows supply updates even when ultrasonic readings
+// are invalid.
+static String getDeviceSupplyStateTopic() {
+    return "water_tank/devices/" +
+           getDeviceHardwareId() +
+           "/supply";
+}
+
 static String getDeviceMqttClientId() {
     return "water_tank_monitor_" +
            getDeviceHardwareId();
@@ -507,6 +520,47 @@ bool publishHomeAssistantDiscovery() {
         return false;
     }
 
+    // ------------------------------------------
+    // XKC inlet water supply discovery
+    // ------------------------------------------
+
+    #if ENABLE_XKC_SENSOR && defined(ARDUINO_ARCH_ESP32)
+
+        // Register inlet supply availability as a Home Assistant
+        // binary sensor belonging to the existing tank device.
+        snprintf(
+            payload,
+            sizeof(payload),
+            "{"
+                "\"name\":\"Water Supply Available\","
+                "\"unique_id\":\"%s_water_supply\","
+                "\"state_topic\":\"water_tank/devices/%s/supply\","
+                "\"payload_on\":\"true\","
+                "\"payload_off\":\"false\","
+                "\"icon\":\"mdi:water-pump\","
+                "%s"
+            "}",
+            hardwareId.c_str(),
+            hardwareId.c_str(),
+            deviceInfo
+        );
+
+        snprintf(
+            discoveryTopic,
+            sizeof(discoveryTopic),
+            "homeassistant/binary_sensor/water_tank_%s/supply/config",
+            hardwareId.c_str()
+        );
+
+        if (!mqttClient.publish(discoveryTopic, payload, true)) {
+            Serial.println("[MQTT] Water supply discovery publish failed");
+            return false;
+        }
+
+        Serial.println("[MQTT] Water supply discovery published");
+
+    #endif
+
     Serial.print("[MQTT] Discovery published for: ");
     Serial.println(tankName);
 
@@ -563,6 +617,47 @@ bool publishWaterTankState(const WaterLevel &waterLevel) {
 
     return published;
 }
+
+// ------------------------------------------
+// Publish inlet water supply availability
+// ------------------------------------------
+
+#if ENABLE_XKC_SENSOR && defined(ARDUINO_ARCH_ESP32)
+
+bool publishWaterSupplyState(bool waterSupplyAvailable) {
+
+    // An active MQTT connection is required for publication.
+    if (!mqttClient.connected()) {
+        Serial.println("[MQTT] Cannot publish water supply: disconnected");
+        return false;
+    }
+
+    // Publish a literal Boolean value.
+    // Home Assistant interprets these using payload_on/payload_off.
+    const char* payload =
+        waterSupplyAvailable ? "true" : "false";
+
+    String supplyTopic = getDeviceSupplyStateTopic();
+
+    // Retain the latest supply state so Home Assistant can
+    // recover it when it reconnects.
+    bool published = mqttClient.publish(
+        supplyTopic.c_str(),
+        payload,
+        true
+    );
+
+    if (published) {
+        Serial.print("[MQTT] Water supply published: ");
+        Serial.println(payload);
+    } else {
+        Serial.println("[MQTT] Water supply publication failed");
+    }
+
+    return published;
+}
+
+#endif
 
 // ------------------------------------------
 // Disconnect MQTT
