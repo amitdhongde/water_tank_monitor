@@ -17,6 +17,9 @@ void initializeXKCSensor() {
     // The XKC sensor provides its own output signal.
     pinMode(PIN_SENSOR_XKC, INPUT);
 
+    // Allow the sensor output to stabilize.
+    delay(100);
+
     Serial.println("[SENSOR] XKC-Y26S-V initialized");
 }
 
