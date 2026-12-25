@@ -1,14 +1,15 @@
 
 #include "config.h"
+#include "device_identity.h"
 #include "sensor_aj_sr04m.h"
 #include "water_calculator.h"
+#include "tank_config_store.h"
 #include "wifi_manager.h"
 #include "mqtt_manager.h"
 #include "power_manager.h"
 #include "rgb_status.h"
 
 // Publish Home Assistant discovery once per boot.
-// Mosquitto retains the discovery configurations.
 static bool discoveryPublished = false;
 
 // ==========================================
@@ -23,116 +24,198 @@ void runMeasurementCycle() {
     Serial.println("================================");
 
     // --------------------------------------
-    // 1. Read ultrasonic sensor
-    // --------------------------------------
-    setRGBStatus(SystemStatus::MEASURING);
-    float distanceCm = 0.0f;
-
-    if (!readDistanceCm(distanceCm)) {
-        setRGBStatus(SystemStatus::ERROR);
-        Serial.println("[SYSTEM] Sensor measurement failed");
-        return;
-    }
-
-    // --------------------------------------
-    // 2. Calculate water level
+    // 1. Load the last saved configuration
     // --------------------------------------
 
-    WaterLevel waterLevel = calculateWaterLevel(distanceCm);
+    TankConfig tankConfig;
 
-    if (!waterLevel.valid) {
-        setRGBStatus(SystemStatus::ERROR);
-        Serial.println("[SYSTEM] Invalid water level");
-        Serial.println("[SYSTEM] Check tank calibration values");
+    bool configLoaded = loadTankConfig(tankConfig);
 
-        return;
-    }
+    setActiveTankConfig(tankConfig);
 
-    Serial.println("[SYSTEM] Water level calculated");
-
-    Serial.printf(
-        "[DATA] Distance: %.2f cm\n",
-        waterLevel.distanceCm
-    );
-
-    Serial.printf(
-        "[DATA] Level: %.2f %%\n",
-        waterLevel.levelPercent
-    );
-
-    Serial.printf(
-        "[DATA] Volume: %.2f litres\n",
-        waterLevel.volumeLitres
-    );
-
-    // --------------------------------------
-    // 3. Connect Wi-Fi
-    // --------------------------------------
-    setRGBStatus(SystemStatus::WIFI_CONNECTING);
-    if (!connectWiFi()) {
-        setRGBStatus(SystemStatus::ERROR);
-        Serial.println("[SYSTEM] WiFi connection failed");
-        return;
-    }
-
-    // --------------------------------------
-    // 4. Connect MQTT
-    // --------------------------------------
-    setRGBStatus(SystemStatus::MQTT_CONNECTING);
-    if (!connectMQTT()) {
-        setRGBStatus(SystemStatus::ERROR);
-        Serial.println("[SYSTEM] MQTT connection failed");
-
-        disconnectWiFi();
-        return;
-    }
-
-    // --------------------------------------
-    // 5. Publish Home Assistant discovery
-    // --------------------------------------
-
-    if (!discoveryPublished) {
-
-        if (publishHomeAssistantDiscovery()) {
-
-            discoveryPublished = true;
-
-            Serial.println("[SYSTEM] Discovery configured");
-
-        } else {
-
-            Serial.println("[SYSTEM] Discovery publishing failed");
-        }
-    }
-
-    // --------------------------------------
-    // 6. Publish water tank state
-    // --------------------------------------
-
-    if (publishWaterTankState(waterLevel)) {
-        Serial.println("[SYSTEM] Water data published");
-
-        if (waterLevel.levelPercent <= WATER_WARNING_THRESHOLD_PERCENT) {
-            setRGBStatus(SystemStatus::WATER_WARNING);
-        } else {
-            setRGBStatus(SystemStatus::HEALTHY);
-        }
+    if (configLoaded) {
+        Serial.println("[SYSTEM] Saved configuration loaded");
     } else {
-        setRGBStatus(SystemStatus::ERROR);
-        Serial.println("[SYSTEM] Water data publishing failed");
+        Serial.println("[SYSTEM] No saved configuration available");
     }
 
-    // Allow network writes to complete before disconnecting.
-    // PubSubClient uses QoS 0 for publish().
-    delay(1500);
-
     // --------------------------------------
-    // 7. Disconnect MQTT and Wi-Fi
+    // 2. Connect Wi-Fi
     // --------------------------------------
 
-    disconnectMQTT();
+    bool wifiReady = false;
+    bool mqttReady = false;
 
-    disconnectWiFi();
+    setRGBStatus(SystemStatus::WIFI_CONNECTING);
+
+    if (connectWiFi()) {
+
+        wifiReady = true;
+
+        // ----------------------------------
+        // 3. Connect MQTT
+        // ----------------------------------
+
+        setRGBStatus(SystemStatus::MQTT_CONNECTING);
+
+        if (connectMQTT()) {
+
+            mqttReady = true;
+
+            // ----------------------------------
+            // 4. Receive retained configuration
+            // ----------------------------------
+
+            Serial.println("[CONFIG] Waiting for retained configuration");
+
+            processMQTTMessages(1500);
+
+            tankConfig = getActiveTankConfig();
+
+            if (isTankConfigLoaded()) {
+                configLoaded = true;
+                Serial.println("[CONFIG] Active configuration ready");
+            }
+
+            // ----------------------------------
+            // 5. Publish device registration
+            // ----------------------------------
+
+            if (!publishDeviceRegistration()) {
+                Serial.println("[SYSTEM] Device registration failed");
+            }
+
+            // ----------------------------------
+            // 6. Publish Home Assistant discovery
+            // ----------------------------------
+
+            if (!discoveryPublished) {
+
+                if (publishHomeAssistantDiscovery()) {
+                    discoveryPublished = true;
+                    Serial.println("[SYSTEM] Discovery configured");
+                } else {
+                    Serial.println("[SYSTEM] Discovery publishing failed");
+                }
+            }
+
+        } else {
+            Serial.println("[SYSTEM] MQTT connection failed");
+        }
+
+    } else {
+        Serial.println("[SYSTEM] WiFi connection failed");
+    }
+
+    // --------------------------------------
+    // 7. Check configuration availability
+    // --------------------------------------
+
+    if (!configLoaded) {
+        setRGBStatus(SystemStatus::ERROR);
+
+        Serial.println("[SYSTEM] No valid tank configuration");
+        Serial.println("[SYSTEM] Measurement skipped");
+
+    } else {
+
+        // ----------------------------------
+        // 8. Read ultrasonic sensor
+        // ----------------------------------
+
+        setRGBStatus(SystemStatus::MEASURING);
+
+        float distanceCm = 0.0f;
+
+        if (!readDistanceCm(distanceCm)) {
+
+            setRGBStatus(SystemStatus::ERROR);
+            Serial.println("[SYSTEM] Sensor measurement failed");
+
+        } else {
+
+            // ------------------------------
+            // 9. Calculate water level
+            // ------------------------------
+
+            WaterLevel waterLevel =
+                calculateWaterLevel(distanceCm, tankConfig);
+
+            if (!waterLevel.valid) {
+
+                setRGBStatus(SystemStatus::ERROR);
+                Serial.println("[SYSTEM] Invalid water level");
+
+            } else {
+
+                Serial.println("[SYSTEM] Water level calculated");
+
+                Serial.printf(
+                    "[DATA] Distance: %.2f cm\n",
+                    waterLevel.distanceCm
+                );
+
+                Serial.printf(
+                    "[DATA] Level: %.2f %%\n",
+                    waterLevel.levelPercent
+                );
+
+                Serial.printf(
+                    "[DATA] Volume: %.2f litres\n",
+                    waterLevel.volumeLitres
+                );
+
+                // ------------------------------
+                // 10. Publish water tank state
+                // ------------------------------
+
+                if (mqttReady) {
+
+                    if (publishWaterTankState(waterLevel)) {
+
+                        Serial.println("[SYSTEM] Water data published");
+
+                        if (waterLevel.levelPercent <=
+                            tankConfig.warningThresholdPercent) {
+                            setRGBStatus(SystemStatus::WATER_WARNING);
+                        } else {
+                            setRGBStatus(SystemStatus::HEALTHY);
+                        }
+
+                    } else {
+
+                        setRGBStatus(SystemStatus::ERROR);
+                        Serial.println("[SYSTEM] Water data publishing failed");
+                    }
+
+                } else {
+
+                    // Measurement still works offline.
+                    Serial.println("[SYSTEM] Offline: measurement not published");
+
+                    if (waterLevel.levelPercent <=
+                        tankConfig.warningThresholdPercent) {
+                        setRGBStatus(SystemStatus::WATER_WARNING);
+                    } else {
+                        setRGBStatus(SystemStatus::HEALTHY);
+                    }
+                }
+            }
+        }
+    }
+
+    // --------------------------------------
+    // 11. Allow network writes to complete
+    // --------------------------------------
+
+    if (mqttReady) {
+        delay(1500);
+        disconnectMQTT();
+    }
+
+    if (wifiReady) {
+        disconnectWiFi();
+    }
 
     Serial.println("[SYSTEM] Measurement cycle completed");
 }
@@ -142,14 +225,23 @@ void runMeasurementCycle() {
 // ==========================================
 
 void setup() {
+
     Serial.begin(115200);
     delay(1000);
 
     Serial.println();
     Serial.println("[SYSTEM] Water Tank Monitor Starting");
 
-    // Initialize RGB Led Status
-    initializeRGB();    
+    // Initialize RGB LED
+    initializeRGB();
+
+    // Initialize device identity
+    if (!initializeDeviceIdentity()) {
+        setRGBStatus(SystemStatus::ERROR);
+        Serial.println("[SYSTEM] Device identity initialization failed");
+        delay(1500);
+        return;
+    }
 
     // Initialize power manager
     initializePowerManager();
@@ -168,6 +260,7 @@ void setup() {
 // ==========================================
 
 void loop() {
+
     runMeasurementCycle();
 
     // Turn off RGB LED
@@ -175,6 +268,6 @@ void loop() {
 
     Serial.println("[SYSTEM] Waiting 60 seconds");
 
-    // Enter deepsleep
+    // Enter deep sleep
     enterDeepSleep();
 }

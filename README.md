@@ -23,6 +23,8 @@ Measurements are published to an MQTT broker and consumed by Home Assistant for 
 - Home Assistant integration.
 - Visual system status using an onboard RGB LED.
 - Reliable periodic monitoring using the current continuously powered USB installation.
+- Support for multiple independently identified tanks, each with its own MQTT topics and Home Assistant device.
+- Home Assistant-managed device registration and tank configuration.
 - Low-power operation remains a future option for a possible solar-powered deployment.
 - Extensible architecture for additional sensors and external integrations.
 
@@ -55,7 +57,14 @@ The ESP32-C6 is the current development platform.
 
 ## 3. Tank Configuration
 
-The current tank is cylindrical.
+Tank geometry and calibration are configured independently for each tank through Home Assistant. The values below describe the original Parking Drinking Water Tank configuration; do not assume they apply to every tank.
+
+The current monitored tanks are:
+- **Parking Drinking Water Tank** — operational.
+- **Terrace Water Tank** — operational.
+- **Parking Gardening Water Tank** — planned.
+
+The current tanks are cylindrical.
 
 | Parameter | Value |
 |---|---:|
@@ -64,7 +73,7 @@ The current tank is cylindrical.
 | Full-water distance | 25 cm |
 | Empty-water distance | 65 cm |
 | Usable water depth | 40 cm |
-| Usable water capacity | 314.16 litres |
+| Usable water capacity | 314.16 litres (Parking Drinking Water Tank configuration) |
 
 ### Water level calculation
 
@@ -296,9 +305,26 @@ The current development broker is hosted on the Raspberry Pi.
 | LAN address | 192.168.0.104 |
 | Port | 1883 |
 | Protocol | MQTT |
-| State topic | `home/water_tank/state` |
+| Registration topic | `water_tank/devices/register` |
+| Device config topic | `water_tank/devices/{unique_id}/config` |
+| Device status topic | `water_tank/devices/{unique_id}/status` |
+| Device state topic | `water_tank/devices/{unique_id}/state` |
 
 Credentials are stored in `arduino_secrets.h` and must not be committed to a public repository.
+
+### Device identity and topics
+
+Each ESP32 publishes using its hardware-derived unique ID. This keeps each tank's telemetry and configuration separate.
+
+For example, the Terrace Water Tank uses hardware ID `9888E072295C` and the following topics:
+
+- `water_tank/devices/9888E072295C/config`
+- `water_tank/devices/9888E072295C/status`
+- `water_tank/devices/9888E072295C/state`
+
+The device announces itself on `water_tank/devices/register` when it wakes. The registration announcement includes its unique ID, MAC address, model, firmware version, and current registration status.
+
+Home Assistant publishes the device configuration to the per-device config topic as a retained MQTT message. The ESP32 subscribes on wake, applies a newer configuration, and stores the configuration in NVS so it is available after deep sleep.
 
 ### State payload
 
@@ -314,15 +340,27 @@ The current telemetry structure is:
 
 ### Home Assistant integration
 
-MQTT Discovery is used to create Home Assistant entities automatically.
+MQTT Discovery creates a separate Home Assistant device for each configured tank. Each device has its own distance, level, and volume entities. Entity IDs are based on the tank/device naming configured in Home Assistant; avoid assuming a single shared `water_tank` entity set.
 
-The current entities are:
+Home Assistant is the source of the tank-specific configuration, including tank identity/name, area, calibration distances, warning threshold, measurement interval, configuration version, and registration status.
 
-- `sensor.parking_water_tank_distance`
-- `sensor.parking_water_tank_level`
-- `sensor.parking_water_tank_volume`
+The ESP32 reports the configuration version it has applied. Retained configuration allows a device to receive its current settings after waking and reconnecting.
 
-Home Assistant provides the dashboard and historical visualization of the measurements.
+### Registration status
+
+The device registration status is managed in Home Assistant and included in the retained device configuration. The firmware stores the status in NVS and includes the current value in its registration announcement on subsequent wake cycles.
+
+Supported status values currently used by the integration:
+
+| Status | Meaning |
+|---|---|
+| `pending` | Device has not yet been registered to a tank in Home Assistant. |
+| `registered` | Device is registered and assigned to a tank. |
+| `disabled` | Device is administratively marked as disabled in Home Assistant. |
+
+The `pending`, `registered`, and `disabled` transitions have been tested on the Terrace ESP32-C6, including persistence across deep sleep.
+
+**Current `disabled` behaviour:** it is presently an administrative registration status only. The ESP32 continues to publish discovery, take measurements, and publish telemetry while its status is `disabled`. The project TODO is to decide whether a future implementation should suppress any of these activities when disabled. Do not assume disabled currently shuts down the device.
 
 ## 8. Main Application Responsibilities
 
@@ -383,7 +421,11 @@ Battery sizing and solar-panel selection are outside the scope of the current US
 - [x] ESP32-C6 AJ-SR04M sensor readings and water-level calculations tested.
 - [x] ESP32-C6 Wi-Fi and MQTT publishing working.
 - [x] Home Assistant MQTT discovery and sensor integration established.
-- [x] Integrated measurement, publishing, and status-indication cycle working.
+- [x] Per-device MQTT topics and separate Home Assistant devices implemented for Parking Drinking Water Tank and Terrace Water Tank.
+- [x] Home Assistant-managed, retained per-device configuration implemented.
+- [x] Device configuration persistence in ESP32-C6 NVS verified across deep sleep.
+- [x] Registration status (`pending`, `registered`, `disabled`) reporting and NVS persistence tested on the Terrace Tank, including transitions to and from `disabled`.
+- [x] Integrated measurement, publishing, and status-indication cycle working on both monitored tanks.
 - [x] ESP32-C6 timer-based deep sleep implemented and tested with the current 60-second interval.
 
 ### Current development work
@@ -391,13 +433,15 @@ Battery sizing and solar-panel selection are outside the scope of the current US
 - [ ] Assemble the hardware into its final installation.
 - [ ] Perform live tests after assembly, including sensor readings, MQTT updates, Wi-Fi reliability, and RGB status indications.
 - [ ] After live testing, change the deep-sleep interval from 60 seconds to five minutes.
+- [ ] Integrate the Parking Gardening Water Tank when its sensor installation is ready.
 
-### Future enhancements
+### Project TODOs and future enhancements
 
-- [ ] Add battery-voltage monitoring if a battery-powered version is pursued.
-- [ ] Add solar charging and battery management if a solar-powered version is pursued.
+- [ ] Define the intended behaviour of `disabled`: decide whether it should suppress Home Assistant discovery, sensor measurements, MQTT telemetry, or some combination. Current behaviour is administrative status only; do not change it until the requirement is agreed.
 - [ ] Add MQTT availability and device-health reporting.
 - [ ] Improve failure recovery and retry handling.
+- [ ] Add battery-voltage monitoring if a battery-powered version is pursued.
+- [ ] Add solar charging and battery management if a solar-powered version is pursued.
 - [ ] Build a general-purpose IoT integration gateway.
 - [ ] Integrate additional sensors.
 
@@ -428,4 +472,4 @@ Library versions should be recorded and validated as the project evolves.
 
 ---
 
-**Project direction:** Build a reliable, modular IoT water-tank monitoring system, currently powered by a continuous 5V USB adapter, with Home Assistant as the local monitoring platform and MQTT as the communication backbone. The architecture should remain extensible enough to support additional sensors and external integration services without redesigning the firmware. A solar-powered deployment may be considered separately in the future.
+**Project direction:** Build a reliable, modular, multi-tank IoT water-monitoring system, currently powered by continuous 5V USB adapters, with Home Assistant as the local monitoring and device-configuration platform and MQTT as the communication backbone. Each tank is independently identified and represented as a separate Home Assistant device. The architecture should remain extensible enough to support additional tanks, sensors, and external integration services without redesigning the firmware. A solar-powered deployment may be considered separately in the future.

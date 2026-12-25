@@ -76,6 +76,13 @@ constexpr float WATER_WARNING_THRESHOLD_PERCENT = 40.0f;
 
 constexpr uint32_t WIFI_TIMEOUT_MS = 30000UL;
 
+// ------------------------------------------
+// MQTT Device Registration
+// ------------------------------------------
+
+constexpr char MQTT_REGISTRATION_TOPIC[] =
+    "water_tank/devices/register";
+
 // ==========================================
 // MQTT configuration
 // ==========================================
@@ -85,12 +92,6 @@ constexpr uint16_t MQTT_PORT = 1883;
 
 constexpr char MQTT_CLIENT_ID[] =
     "water_tank_monitor_01";
-
-constexpr char MQTT_STATE_TOPIC[] =
-    "home/water_tank/state";
-
-constexpr char MQTT_DEVICE_ID[] =
-    "water_tank_01";
 
 constexpr uint16_t MQTT_BUFFER_SIZE = 1024;
 constexpr uint32_t MQTT_CONNECT_TIMEOUT_MS = 10000UL;
