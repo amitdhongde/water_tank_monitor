@@ -9,7 +9,6 @@ enum class SystemStatus {
     WIFI_CONNECTING,
     MQTT_CONNECTING,
     HEALTHY,
-    WATER_WARNING,
     ERROR
 };
 

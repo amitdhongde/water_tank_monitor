@@ -44,10 +44,6 @@ void setRGBStatus(SystemStatus status) {
             color = rgbLED.Color(255, 0, 0);       // Red
             break;
 
-        case SystemStatus::WATER_WARNING:
-            color = rgbLED.Color(255, 80, 0);      // Orange
-            break;
-
         case SystemStatus::OFF:
         default:
             turnRGBOff();

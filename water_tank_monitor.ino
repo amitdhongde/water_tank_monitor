@@ -192,14 +192,8 @@ void runMeasurementCycle() {
 
                     if (publishWaterTankState(waterLevel)) {
 
+                        setRGBStatus(SystemStatus::HEALTHY);
                         Serial.println("[SYSTEM] Water data published");
-
-                        if (waterLevel.levelPercent <=
-                            tankConfig.warningThresholdPercent) {
-                            setRGBStatus(SystemStatus::WATER_WARNING);
-                        } else {
-                            setRGBStatus(SystemStatus::HEALTHY);
-                        }
 
                     } else {
 
@@ -212,12 +206,8 @@ void runMeasurementCycle() {
                     // Measurement still works offline.
                     Serial.println("[SYSTEM] Offline: measurement not published");
 
-                    if (waterLevel.levelPercent <=
-                        tankConfig.warningThresholdPercent) {
-                        setRGBStatus(SystemStatus::WATER_WARNING);
-                    } else {
-                        setRGBStatus(SystemStatus::HEALTHY);
-                    }
+                    // Water-level alerts are handled by Home Assistant.
+                    setRGBStatus(SystemStatus::HEALTHY);
                 }
             }
         }
