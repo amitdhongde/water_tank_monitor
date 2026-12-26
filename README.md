@@ -24,7 +24,7 @@ Measurements are published to an MQTT broker and consumed by Home Assistant for 
 - Visual system status using an onboard RGB LED.
 - Reliable periodic monitoring using the current continuously powered USB installation.
 - Support for multiple independently identified tanks, each with its own MQTT topics and Home Assistant device.
-- Home Assistant-managed device registration and tank configuration.
+- Home Assistant-managed device registration, tank configuration, and water-level alert presentation.
 - Low-power operation remains a future option for a possible solar-powered deployment.
 - Extensible architecture for additional sensors and external integrations.
 
@@ -36,6 +36,7 @@ Measurements are published to an MQTT broker and consumed by Home Assistant for 
 |---|---|
 | Microcontroller | ESP32-C6-DevKitM-1-N4 |
 | Ultrasonic sensor | AJ-SR04M waterproof ultrasonic sensor |
+| Inlet supply sensor | Optional XKC-Y26S-V non-contact liquid detector |
 | Sensor operating voltage | 5V |
 | Sensor interface | Trigger/Echo, Mode 1 |
 | Communication | Wi-Fi |
@@ -54,6 +55,9 @@ The ESP32-C6 is the current development platform.
 - The sensor ECHO output must be voltage-divided before connecting to an ESP32-C6 GPIO.
 - Never connect a 5V ECHO signal directly to an ESP32-C6 GPIO.
 - Verify GPIO assignments against the exact development board revision.
+- The optional XKC-Y26S-V is powered from the regulated 5V rail. Its digital output is connected to GPIO6 through an external voltage divider: 10 kΩ from the XKC yellow signal wire to GPIO6, and 20 kΩ from GPIO6 to GND.
+- The 20 kΩ resistor also provides a defined LOW level when the XKC sensor is disconnected. The GPIO is configured as `INPUT`; do not enable the internal pull-down in this wiring arrangement.
+- The XKC sensor is optional and controlled by `ENABLE_XKC_SENSOR` in `config.h`.
 
 ## 3. Tank Configuration
 
@@ -107,13 +111,17 @@ water_tank_monitor/
 ├── water_tank_monitor.ino
 │
 ├── config.h
-├── arduino_secrets.h
+├── arduino_secrets.h.example  # Tracked credentials template
+├── arduino_secrets.h          # Local file; do not commit
 │
 ├── rgb_status.h
 ├── rgb_status.cpp
 │
 ├── sensor_aj_sr04m.h
 ├── sensor_aj_sr04m.cpp
+│
+├── sensor_xkc_y26v.h
+├── sensor_xkc_y26v.cpp
 │
 ├── water_calculator.h
 ├── water_calculator.cpp
@@ -133,10 +141,11 @@ water_tank_monitor/
 | Module | Responsibility |
 |---|---|
 | `water_tank_monitor.ino` | Main application and measurement-cycle orchestration |
-| `config.h` | Hardware configuration, tank parameters, thresholds and system settings |
+| `config.h` | Hardware configuration, compile-time feature switches and system settings |
 | `arduino_secrets.h` | Wi-Fi and MQTT credentials |
 | `rgb_status` | RGB LED initialization and status indication |
 | `sensor_aj_sr04m` | Ultrasonic sensor readings and filtering |
+| `sensor_xkc_y26v` | Optional inlet liquid detection using the XKC-Y26S-V |
 | `water_calculator` | Water level and volume calculations |
 | `wifi_manager` | Wi-Fi connection management |
 | `mqtt_manager` | MQTT communication and Home Assistant discovery |
@@ -191,7 +200,6 @@ Brightness is configurable centrally and should not be hardcoded inside the RGB 
 | `MQTT_CONNECTING` | Purple | Connecting to MQTT |
 | `MEASURING` | Yellow | Sensor measurement in progress |
 | `ERROR` | Red | Critical sensor or communication failure |
-| `WATER_WARNING` | Orange | Water level below configured warning threshold |
 | `OFF` | LED off | Device sleeping or indicator inactive |
 
 ### RGB module interface
@@ -205,7 +213,6 @@ enum class SystemStatus {
     WIFI_CONNECTING,
     MQTT_CONNECTING,
     HEALTHY,
-    WATER_WARNING,
     ERROR
 };
 
@@ -223,19 +230,17 @@ void turnRGBOff();
 5. Critical errors take priority over normal operating indications.
 6. The RGB LED should be switched off before entering deep sleep.
 
-### Water-level warning thresholds
+### Water-level alerts (Home Assistant)
 
-The initial proposed thresholds are:
+Water-level warning and critical states are evaluated and presented in Home Assistant. They are not implemented in the ESP32 firmware and do not control the ESP32 RGB indicator.
 
 | Water level | Status |
 |---|---|
 | Above 40% | Normal |
-| 20% to 40% | Warning |
-| Below 20% | Critical water-level warning |
+| Above 20% and up to 40% (inclusive) | Warning |
+| 20% or below | Critical |
 
-These thresholds are application-level configuration and should eventually be centralized in `config.h`.
-
-The application should distinguish a water-level warning from a system failure, even though both may require attention.
+The 40% warning threshold is supplied through the existing per-tank configuration managed by Home Assistant. The critical boundary is currently 20%. Home Assistant owns the alert entities, dashboard presentation, and visual styling.
 
 ## 6. Measurement Cycle
 
@@ -274,13 +279,6 @@ The intended measurement cycle is:
       Green        Red
          |
          v
-     Check Water Level
-         |
-         v
-   Apply Water Warning
-      if required
-         |
-         v
     Disconnect Network
          |
          v
@@ -309,8 +307,9 @@ The current development broker is hosted on the Raspberry Pi.
 | Device config topic | `water_tank/devices/{unique_id}/config` |
 | Device status topic | `water_tank/devices/{unique_id}/status` |
 | Device state topic | `water_tank/devices/{unique_id}/state` |
+| Device inlet supply topic | `water_tank/devices/{unique_id}/supply` |
 
-Credentials are stored in `arduino_secrets.h` and must not be committed to a public repository.
+Credentials are stored in `arduino_secrets.h` and must not be committed to a public repository. The repository provides a template named `arduino_secrets.h.example`. Before building the project, rename (or copy) `arduino_secrets.h.example` to `arduino_secrets.h` and populate the new file with your own Wi-Fi and MQTT credentials. Keep `arduino_secrets.h` out of version control; only the example template should be committed.
 
 ### Device identity and topics
 
@@ -321,6 +320,7 @@ For example, the Terrace Water Tank uses hardware ID `9888E072295C` and the foll
 - `water_tank/devices/9888E072295C/config`
 - `water_tank/devices/9888E072295C/status`
 - `water_tank/devices/9888E072295C/state`
+- `water_tank/devices/9888E072295C/supply` (optional XKC inlet status)
 
 The device announces itself on `water_tank/devices/register` when it wakes. The registration announcement includes its unique ID, MAC address, model, firmware version, and current registration status.
 
@@ -337,6 +337,12 @@ The current telemetry structure is:
   "volume_litres": 247.55
 }
 ```
+
+### Optional XKC inlet supply status
+
+When `ENABLE_XKC_SENSOR` is enabled for an ESP32 build, the firmware reads the XKC-Y26S-V independently of the AJ-SR04M tank-level measurement. It publishes a retained Boolean text payload (`true` or `false`) to `water_tank/devices/{unique_id}/supply`. This publication is independent of ultrasonic measurement validity, provided MQTT is connected.
+
+MQTT Discovery registers a Home Assistant binary sensor named **Water Supply Available** as part of the corresponding tank device. `true` means liquid is detected at the inlet sensor; `false` means liquid is not detected. The sensor is optional: when disabled at compile time, the firmware does not initialize, read, publish, or discover the XKC sensor.
 
 ### Home Assistant integration
 
@@ -377,7 +383,6 @@ It is responsible for:
 - Connecting to MQTT.
 - Publishing telemetry.
 - Handling failures.
-- Determining water-level warnings.
 - Initiating power-management operations.
 
 The main application should not duplicate the implementation logic already owned by individual modules.
@@ -426,10 +431,15 @@ Battery sizing and solar-panel selection are outside the scope of the current US
 - [x] Device configuration persistence in ESP32-C6 NVS verified across deep sleep.
 - [x] Registration status (`pending`, `registered`, `disabled`) reporting and NVS persistence tested on the Terrace Tank, including transitions to and from `disabled`.
 - [x] Integrated measurement, publishing, and status-indication cycle working on both monitored tanks.
+- [x] Optional XKC-Y26S-V inlet sensor integrated on GPIO6 with external voltage divider and pull-down resistor.
+- [x] XKC inlet status published independently through a retained per-device MQTT topic.
+- [x] Home Assistant MQTT discovery creates the XKC Water Supply Available binary sensor under the corresponding tank device.
+- [x] XKC input verified with the sensor connected using the external voltage divider and `INPUT` mode.
 - [x] ESP32-C6 timer-based deep sleep implemented and tested with the current 60-second interval.
 
 ### Current development work
 
+- [ ] Verify the XKC disconnected-input LOW state after the final external pull-down wiring change.
 - [ ] Assemble the hardware into its final installation.
 - [ ] Perform live tests after assembly, including sensor readings, MQTT updates, Wi-Fi reliability, and RGB status indications.
 - [ ] After live testing, change the deep-sleep interval from 60 seconds to five minutes.
@@ -437,6 +447,9 @@ Battery sizing and solar-panel selection are outside the scope of the current US
 
 ### Project TODOs and future enhancements
 
+- [ ] Implement and verify Home Assistant three-state water-level alerts (Normal, Warning, Critical) for each tank using the agreed thresholds.
+- [ ] Keep the 40% warning threshold driven by the existing per-tank configuration; maintain the 20% critical boundary in Home Assistant.
+- [ ] Optionally install HACS `card-mod` and apply orange warning and red critical backgrounds to the dashboard alert cards (deferred; existing alerts work without this styling).
 - [ ] Define the intended behaviour of `disabled`: decide whether it should suppress Home Assistant discovery, sensor measurements, MQTT telemetry, or some combination. Current behaviour is administrative status only; do not change it until the requirement is agreed.
 - [ ] Add MQTT availability and device-health reporting.
 - [ ] Improve failure recovery and retry handling.
@@ -451,7 +464,7 @@ The following principles guide future development:
 
 1. **Modularity:** Each component should have a clearly defined responsibility.
 2. **Separation of concerns:** Business logic, hardware control and communication must remain independent.
-3. **Configuration-driven design:** Hardware settings, thresholds and operational parameters belong in `config.h`.
+3. **Configuration-driven design:** Hardware settings belong in `config.h`; tank-specific warning thresholds are managed through Home Assistant configuration.
 4. **Security:** Credentials and secrets must remain outside source-controlled configuration.
 5. **Portability:** Where practical, shared modules should support ESP8266 and ESP32 architectures.
 6. **Reliability:** Validate sensor readings and communication results before reporting success.
