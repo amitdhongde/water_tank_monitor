@@ -2,8 +2,9 @@
 #ifndef MQTT_MANAGER_H
 #define MQTT_MANAGER_H
 
-#include <Arduino.h>
+#include "config.h"
 #include "water_calculator.h"
+#include <Arduino.h>
 
 // Initialize MQTT client
 void initializeMQTT();

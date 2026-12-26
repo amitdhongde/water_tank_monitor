@@ -2,6 +2,7 @@
 #ifndef SENSOR_XKC_Y26V_H
 #define SENSOR_XKC_Y26V_H
 
+#include "config.h"
 #include <Arduino.h>
 
 // Initialise the XKC-Y26S-V digital input.
