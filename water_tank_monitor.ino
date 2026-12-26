@@ -10,6 +10,9 @@
 #include "power_manager.h"
 #include "rgb_status.h"
 
+// Indicates whether mandatory device initialization succeeded.
+static bool systemInitialized = false;
+
 // Publish Home Assistant discovery once per boot.
 static bool discoveryPublished = false;
 
@@ -266,6 +269,9 @@ void setup() {
         return;
     }
 
+    // Device identity is mandatory for the remaining initialization.
+    systemInitialized = true;
+
     // Initialize power manager
     initializePowerManager();
 
@@ -289,12 +295,20 @@ void setup() {
 
 void loop() {
 
+    // Skip measurement cycle if system is not initialized
+    if (!systemInitialized) {
+        Serial.println("[SYSTEM] System not initialized, skipping measurement cycle");
+        delay(1000);
+        return;
+    }
+
+    // Run the measurement cycle
     runMeasurementCycle();
 
     // Turn off RGB LED
     turnRGBOff();
 
-    Serial.println("[SYSTEM] Waiting 60 seconds");
+    Serial.println("[SYSTEM] Entering deep sleep");
 
     // Enter deep sleep
     enterDeepSleep();
