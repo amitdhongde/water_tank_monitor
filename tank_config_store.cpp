@@ -3,10 +3,35 @@
 
 #include <Preferences.h>
 #include <cmath>
+#include <cstring>
 
 static const char* NVS_NAMESPACE = "tank_config";
 
 static bool isValidConfig(const TankConfig &config) {
+
+    // Ensure fixed-size character arrays are null-terminated.
+    if (memchr(config.tankId, '\0', sizeof(config.tankId)) == nullptr ||
+        memchr(config.tankName, '\0', sizeof(config.tankName)) == nullptr ||
+        memchr(config.registrationStatus, '\0',
+               sizeof(config.registrationStatus)) == nullptr) {
+        return false;
+    }
+
+    // Validate mandatory configuration identity.
+    if (config.configVersion == 0 ||
+        strlen(config.tankId) == 0 ||
+        strlen(config.tankName) == 0) {
+        return false;
+    }
+
+    // Validate registration lifecycle state.
+    if (strcmp(config.registrationStatus, "pending") != 0 &&
+        strcmp(config.registrationStatus, "registered") != 0 &&
+        strcmp(config.registrationStatus, "disabled") != 0) {
+        return false;
+    }
+
+    // Validate numeric configuration values.
     return
         std::isfinite(config.tankAreaCm2) &&
         std::isfinite(config.fullDistanceCm) &&
@@ -110,8 +135,13 @@ bool saveTankConfig(const TankConfig &config) {
         return false;
     }
 
-    // Mark incomplete while updating the individual values.
-    preferences.putBool("configured", false);
+    // Mark configuration as incomplete before updating individual values.
+    // If this write fails, do not proceed with the update.
+    if (preferences.putBool("configured", false) == 0) {
+        Serial.println("[CONFIG] Unable to mark configuration as incomplete");
+        preferences.end();
+        return false;
+    }
 
     bool success = true;
 
