@@ -408,20 +408,33 @@ bool publishHomeAssistantDiscovery() {
 
     String stateTopic = getDeviceStateTopic();
 
+    // Build the Home Assistant device information using ArduinoJson.
+    // This safely escapes special characters in the tank name.
+    DynamicJsonDocument deviceDoc(384);
+
+    JsonObject device = deviceDoc.to<JsonObject>();
+
+    JsonArray identifiers = device.createNestedArray("identifiers");
+    identifiers.add(hardwareId);
+
+    device["name"] = tankName;
+    device["manufacturer"] = "DIY";
+    device["model"] = "ESP32-C6 AJ-SR04M";
+
     char deviceInfo[320];
 
-    snprintf(
+    size_t deviceInfoLength = serializeJson(
+        device,
         deviceInfo,
-        sizeof(deviceInfo),
-        "\"device\":{"
-            "\"identifiers\":[\"%s\"],"
-            "\"name\":\"%s\","
-            "\"manufacturer\":\"DIY\","
-            "\"model\":\"ESP32-C6 AJ-SR04M\""
-        "}",
-        hardwareId.c_str(),
-        tankName.c_str()
+        sizeof(deviceInfo)
     );
+
+    if (deviceInfoLength == 0 ||
+        deviceInfoLength >= sizeof(deviceInfo) - 1) {
+
+        Serial.println("[MQTT] Device information serialization failed");
+        return false;
+    }
 
     char payload[700];
     char discoveryTopic[160];
@@ -438,7 +451,7 @@ bool publishHomeAssistantDiscovery() {
             "\"unit_of_measurement\":\"%%\","
             "\"state_class\":\"measurement\","
             "\"icon\":\"mdi:water-percent\","
-            "%s"
+            "\"device\":%s"
         "}",
         hardwareId.c_str(),
         stateTopic.c_str(),
@@ -469,7 +482,7 @@ bool publishHomeAssistantDiscovery() {
             "\"unit_of_measurement\":\"L\","
             "\"state_class\":\"measurement\","
             "\"icon\":\"mdi:water\","
-            "%s"
+            "\"device\":%s"
         "}",
         hardwareId.c_str(),
         stateTopic.c_str(),
@@ -501,7 +514,7 @@ bool publishHomeAssistantDiscovery() {
             "\"device_class\":\"distance\","
             "\"state_class\":\"measurement\","
             "\"icon\":\"mdi:ruler\","
-            "%s"
+            "\"device\":%s"
         "}",
         hardwareId.c_str(),
         stateTopic.c_str(),
@@ -538,7 +551,7 @@ bool publishHomeAssistantDiscovery() {
                 "\"payload_on\":\"true\","
                 "\"payload_off\":\"false\","
                 "\"icon\":\"mdi:water-pump\","
-                "%s"
+                "\"device\":%s"
             "}",
             hardwareId.c_str(),
             hardwareId.c_str(),
